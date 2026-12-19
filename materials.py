@@ -1,5 +1,6 @@
 import json
 import re
+from html import escape
 from datetime import date, datetime, timedelta
 from pathlib import Path
 
@@ -11,34 +12,7 @@ from scraper import MONTHS_MAP, WEEKDAYS_RUS
 VLAD_TZ = pytz.timezone("Asia/Vladivostok")
 MATERIALS_PATH = Path(__file__).with_name("materials.json")
 
-SUBJECT_ALIASES = {
-    "tax_law": [
-        "налог",
-        "налоговое",
-        "налоговое право",
-        "нп",
-    ],
-    "drug_crimes": [
-        "наркотики",
-        "наркот",
-        "нон",
-        "психотроп",
-        "наркотических",
-    ],
-    "personal_property_crimes": [
-        "личность",
-        "собственность",
-        "личности",
-        "рплис",
-        "против личности",
-    ],
-    "business_law": [
-        "предприним",
-        "предпринимательское",
-        "предпринимательское право",
-        "пп",
-    ],
-}
+SUBJECT_ALIASES = {}
 
 
 def load_materials(path: Path = MATERIALS_PATH) -> dict:
@@ -75,7 +49,10 @@ def find_subject_id(text: str, materials: dict | None = None) -> str | None:
 
     if materials:
         for subject_id, subject in materials.get("subjects", {}).items():
-            if norm(subject.get("discipline", "")) in text_norm:
+            aliases = subject.get("aliases", [])
+            if norm(subject.get("discipline", "")) in text_norm or any(
+                norm(alias) in text_norm for alias in aliases
+            ):
                 return subject_id
     return None
 
@@ -86,8 +63,13 @@ def subject_discipline(subject_id: str, materials: dict) -> str:
 
 def lesson_matches_subject(lesson: dict, subject_id: str, materials: dict) -> bool:
     discipline = norm(lesson.get("discipline", ""))
-    wanted = norm(subject_discipline(subject_id, materials))
-    return wanted and wanted in discipline
+    subject = materials.get("subjects", {}).get(subject_id, {})
+    wanted = norm(subject.get("discipline", ""))
+    aliases = [norm(alias) for alias in subject.get("aliases", [])]
+    return bool(
+        wanted and wanted in discipline
+        or any(alias and alias in discipline for alias in aliases)
+    )
 
 
 def parse_requested_date(text: str, now: datetime | None = None) -> date | None:
@@ -133,11 +115,13 @@ def parse_requested_date(text: str, now: datetime | None = None) -> date | None:
         day = int(match.group(1))
         month = MONTHS_MAP.get(match.group(2).replace("е", "ё"), MONTHS_MAP.get(match.group(2)))
         if month:
-            return date(now.year, month, day)
+            target = date(now.year, month, day)
+            return date(now.year + 1, month, day) if target < now.date() else target
 
     match = re.search(r"(\d{1,2})\.(\d{1,2})", text_norm)
     if match:
-        return date(now.year, int(match.group(2)), int(match.group(1)))
+        target = date(now.year, int(match.group(2)), int(match.group(1)))
+        return date(now.year + 1, target.month, target.day) if target < now.date() else target
 
     return None
 
@@ -147,10 +131,14 @@ def find_material_for_lesson(lesson: dict, materials: dict) -> dict | None:
     lesson_class_type = normalize_class_type(lesson.get("class_type") or lesson.get("class_type_name", ""))
     lesson_topic = compact_topic(lesson.get("topic_code") or lesson.get("topic_name"))
     lesson_theme = lesson_topic.split("-")[0].split(".")[0] if lesson_topic else ""
+    lesson_subject_id = find_subject_id(lesson.get("discipline", ""), materials)
 
     candidates = []
     for item in materials.get("items", []):
-        if norm(item.get("discipline", "")) not in lesson_discipline:
+        same_subject = (
+            lesson_subject_id and item.get("subject_id") == lesson_subject_id
+        ) or norm(item.get("discipline", "")) in lesson_discipline
+        if not same_subject:
             continue
         if normalize_class_type(item.get("class_type", "")) != lesson_class_type:
             continue
@@ -194,31 +182,14 @@ def format_material_message(lesson: dict, material: dict, lesson_date: date) -> 
     lines = [
         "📚 <b>Задания на пару</b>",
         f"📅 {lesson_date.strftime('%d.%m')} ({day_name}) · {lesson.get('lesson_time', '')}",
-        f"📖 <b>{lesson.get('discipline', material.get('discipline'))}</b>",
-        f"{class_title} · тема {topic}",
-        f"<b>{material.get('title', '')}</b>",
+        f"📖 <b>{escape(lesson.get('discipline', material.get('discipline', '')))}</b>",
+        f"{class_title} · тема {escape(str(topic or ''))}",
+        f"<b>{escape(material.get('title', ''))}</b>",
         "",
     ]
 
     for idx, task in enumerate(material.get("tasks", []), start=1):
-        lines.append(f"{idx}. {task}")
-
-    return "\n".join(lines)
-
-
-def get_exam_questions(subject_id: str, materials: dict) -> list[str]:
-    return materials.get("exam_questions", {}).get(subject_id, [])
-
-
-def format_exam_questions_message(discipline: str, questions: list[str]) -> str:
-    lines = [
-        "🎓 <b>Вопросы на зачёт</b>",
-        f"📖 <b>{discipline}</b>",
-        f"Всего вопросов: {len(questions)}",
-        "",
-    ]
-    for idx, question in enumerate(questions, start=1):
-        lines.append(f"{idx}. {question}")
+        lines.append(f"{idx}. {escape(task)}")
 
     return "\n".join(lines)
 
