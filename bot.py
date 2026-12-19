@@ -452,7 +452,7 @@ async def cmd_start(update: Update, context: ContextTypes.DEFAULT_TYPE):
         "• После расписания нажми кнопку <b>«Вопросы»</b> под нужной парой\n"
         "• Сокращения: <code>МЧП</code>, <code>ИСОД</code>, <code>ДТП</code>, <code>УИП</code>, <code>эк. преступления</code>\n"
         "• <code>сколько осталось учиться</code>\n\n"
-        f"Расписание загружено: <b>{len(get_schedule())} дней</b>",
+        f"Расписание загружено: <b>{len(get_schedule())} дней</b>"
     )
     await update.message.reply_text(
         message,
